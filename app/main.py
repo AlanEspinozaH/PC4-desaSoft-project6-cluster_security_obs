@@ -1,80 +1,92 @@
+import logging
 import json
-import os
+import sys
 import time
 from flask import Flask, request, jsonify, Response
-from prometheus_client import Counter, generate_latest, CollectorRegistry, CONTENT_TYPE_LATEST
+from prometheus_client import Counter, generate_latest, CONTENT_TYPE_LATEST
+
+# Configurar logger para que solo escriba JSON en stdout
+class JsonFormatter(logging.Formatter):
+    def format(self, record):
+        log_record = {
+            "timestamp": self.formatTime(record, self.datefmt),
+            "level": record.levelname,
+            "message": record.getMessage(),
+            "logger": record.name
+        }
+        # Si hay datos extra (como ip o user), agregarlos
+        if hasattr(record, 'custom_data'):
+            log_record.update(record.custom_data)
+        return json.dumps(log_record)
+
+# Configuración inicial del log
+handler = logging.StreamHandler(sys.stdout)
+handler.setFormatter(JsonFormatter())
+logger = logging.getLogger("security-logger")
+logger.setLevel(logging.INFO)
+logger.addHandler(handler)
+# Evitar que Flask use su logger por defecto duplicado
+logging.getLogger('werkzeug').setLevel(logging.ERROR) 
 
 app = Flask(__name__)
 
-# === Métricas ===
-registry = CollectorRegistry()
-REQUEST_COUNT = Counter(
-    "http_requests_total",
-    "Total HTTP requests",
-    ["method", "endpoint", "status"],
-    registry=registry,
-)
-FAILED_LOGINS = Counter(
-    "failed_login_total",
-    "Número de logins fallidos",
-    ["username", "ip"],
-    registry=registry,
-)
+# --- MÉTRICAS PROMETHEUS ---
+HTTP_REQUESTS = Counter('http_requests_total', 'Total HTTP requests', ['method', 'endpoint'])
+FAILED_LOGINS = Counter('failed_login_total', 'Total failed login attempts', ['ip', 'username'])
 
-def log_json(message: str, **extra):
-    """Log estructurado en JSON a stdout (lo recoge kubectl logs)."""
-    log = {
-        "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-        "message": message,
-        "remote_addr": request.headers.get("X-Forwarded-For", request.remote_addr),
+@app.before_request
+def before_request():
+    request.start_time = time.time()
+
+@app.after_request
+def after_request(response):
+    # Loguear cada petición en JSON
+    duration = time.time() - request.start_time
+    log_data = {
+        "event": "http_request",
         "method": request.method,
         "path": request.path,
+        "status": response.status_code,
+        "ip": request.remote_addr,
+        "duration": round(duration, 4)
     }
-    log.update(extra)
-    print(json.dumps(log), flush=True)
+    
+    # Actualizar métrica general
+    HTTP_REQUESTS.labels(method=request.method, endpoint=request.path).inc()
+    
+    # Usar 'extra' para pasar el dict al JsonFormatter
+    logger.info("Request processed", extra={'custom_data': log_data})
+    return response
 
-
-@app.route("/health", methods=["GET"])
+@app.route('/health')
 def health():
-    status_code = 200
-    REQUEST_COUNT.labels(request.method, "/health", status_code).inc()
-    log_json("health-check", status=status_code)
-    return jsonify({"status": "ok"}), status_code
+    return jsonify({"status": "ok", "component": "observability-app"})
 
-
-@app.route("/login", methods=["POST"])
+@app.route('/login', methods=['POST'])
 def login():
-    data = request.get_json(silent=True) or {}
-    username = data.get("username", "unknown")
+    data = request.json or {}
+    username = data.get("username", "anonymous")
     password = data.get("password", "")
+    ip = request.remote_addr
 
-    # login muy simplón solo para generar errores 401/200
-    if username == "admin" and password == "admin":
-        status_code = 200
-        success = True
+    # Simulación simple: solo "admin/securepass" entra
+    if username == "admin" and password == "securepass":
+        logger.info("Login successful", extra={'custom_data': {
+            "event": "login_success", "user": username, "ip": ip
+        }})
+        return jsonify({"msg": "Welcome admin"}), 200
     else:
-        status_code = 401
-        success = False
-        FAILED_LOGINS.labels(username=username, ip=request.remote_addr).inc()
+        # Aumentar contador de fallos (Alerta de Seguridad)
+        FAILED_LOGINS.labels(ip=ip, username=username).inc()
+        logger.warning("Login failed", extra={'custom_data': {
+            "event": "login_failed", "user": username, "ip": ip
+        }})
+        return jsonify({"error": "Invalid credentials"}), 401
 
-    REQUEST_COUNT.labels(request.method, "/login", status_code).inc()
-    log_json(
-        "login-attempt",
-        username=username,
-        success=success,
-        status=status_code,
-    )
-    body = {"success": success}
-    return jsonify(body), status_code
-
-
-@app.route("/metrics", methods=["GET"])
+@app.route('/metrics')
 def metrics():
-    # Exporta métricas estilo Prometheus
-    output = generate_latest(registry)
-    return Response(output, mimetype=CONTENT_TYPE_LATEST)
+    return Response(generate_latest(), mimetype=CONTENT_TYPE_LATEST)
 
-
-if __name__ == "__main__":
-    port = int(os.environ.get("PORT", 8000))
-    app.run(host="0.0.0.0", port=port)
+if __name__ == '__main__':
+    # Ejecutar en puerto 8000
+    app.run(host='0.0.0.0', port=8000)

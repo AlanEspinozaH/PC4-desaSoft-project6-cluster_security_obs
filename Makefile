@@ -17,6 +17,7 @@ help:
 	@echo "  make collect-metrics - Recolectar métricas del pod"
 	@echo "  make detect-anomalies LOG=archivo - Analizar logs"
 	@echo "  make sbom / make scan - (dummy) SBOM y escaneo"
+	@echo "  pruebas unitarias/humo "
 
 venv:
 	$(PYTHON) -m venv .venv
@@ -26,6 +27,19 @@ setup: venv
 
 build:
 	docker build -t $(IMAGE) -f Dockerfile .
+
+test:
+	@echo "[test] Ejecutando pruebas unitarias/humo..."
+	# Levantar contenedor en background
+	docker run --rm -d --name test-app -p 8000:8000 $(IMAGE)
+	sleep 3
+	# Probar endpoint health
+	curl -f http://localhost:8000/health || (docker stop test-app && exit 1)
+	# Probar login fallido (debe dar 401 pero no fallar el curl -f si manejamos el error, aqui curl -v simple)
+	curl -X POST http://localhost:8000/login -H "Content-Type: application/json" -d '{"u":"bad","p":"bad"}'
+	# Limpiar
+	docker stop test-app
+	@echo "[test] Pruebas exitosas."
 
 run-local:
 	. .venv/bin/activate && python app/main.py

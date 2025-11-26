@@ -1,9 +1,17 @@
-# Definition of Done
+# Definition of Done (DoD)
 
-Un ítem se considera **Done** cuando:
+Un ítem o historia se considera **Done** cuando:
 
-- El código pasa los tests básicos (si los hubiera) y se ejecuta sin errores.
-- Se puede reproducir con `make build`, `make k8s-deploy`, `make collect-logs`.
-- Los cambios relevantes están documentados en README y en docs/metrics.md.
-- No se han introducido secretos en el repositorio (.env, credenciales, etc.).
-- Se han generado evidencias mínimas de seguridad (SBOM/scan dummy).
+1.  **Técnico:**
+    - El código pasa el linter (si aplica) y no rompe el build.
+    - Se puede desplegar con `make k8s-deploy` y el pod alcanza estado `Running`.
+    - Los logs generados son **estrictamente JSON** (requisito de arquitectura).
+
+2.  **Seguridad:**
+    - La imagen Docker no usa usuario root (`runAsNonRoot: true`).
+    - No existen credenciales hardcodeadas en el código.
+
+3.  **Documentación:**
+    - README actualizado con instrucciones de ejecución.
+    - Evidencias de funcionamiento (capturas o logs) disponibles.
+    - Script de pruebas (`make test`) ejecutado exitosamente.

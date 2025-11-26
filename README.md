@@ -157,6 +157,9 @@ rm minikube-linux-amd64
 
 # 2. Iniciar el clúster (requiere Docker Desktop corriendo en Windows)
 minikube start --driver=docker
+
+# 3. Verificar (debe salir "Ready")
+kubectl get nodes
 ```
 
 -----
