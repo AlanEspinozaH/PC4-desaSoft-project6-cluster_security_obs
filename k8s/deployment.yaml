@@ -17,7 +17,7 @@ spec:
       containers:
         - name: app
           image: cluster-observability-app:dev   # tag explícito
-          imagePulPolicy: Never
+          imagePullPolicy: Never
           ports:
             - containerPort: 8000
           env:
